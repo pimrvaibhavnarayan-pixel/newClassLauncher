@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cool_bg_base">#243B40</color>
+    <color name="cool_stripe_dark">#1A2C30</color>
+    <color name="tile_bg">#CC1A2B2F</color>
+    <color name="tile_border">#38FFFFFF</color>
+    <color name="accent_teal">#2EC4B6</color>
+    <color name="text_primary">#FFFFFFFF</color>
+    <color name="text_muted">#FFB8CED2</color>
+</resources>
