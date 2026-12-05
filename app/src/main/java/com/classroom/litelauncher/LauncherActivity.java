@@ -3,7 +3,6 @@ package com.classroom.litelauncher;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentCallbacks2;
-import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -29,6 +28,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
@@ -37,25 +37,34 @@ import java.util.Locale;
 import java.util.TimeZone;
 
 /**
- * newClassLauncher — Ultra-light landscape-locked 3-to-4 box classroom launcher
- * for Senses 75IP1000 (Android 8.0 API 26, ~545 MB free RAM).
- * - Solid cool slate-teal background with slanted diagonal vector lines (0 MB bitmap RAM).
- * - User-configurable 3 or 4 quick-launch app boxes (tap/long-press to assign any app).
- * - All Apps drawer + quick Settings access.
+ * newClassLauncher v1.1 — Landscape-locked launcher for Senses EDGE Class, 75IP1000.
+ * - 4 compact horizontal quick-launch boxes; 3rd box is App Drawer.
+ * - Top header shows IST date/time + Settings; above boxes shows board title + daily learning quote.
+ * - No "# Boxes" button, no bottom "All Apps" button, and no cluttering bottom tagline text.
  */
 public final class LauncherActivity extends Activity {
     private static final TimeZone IST = TimeZone.getTimeZone("Asia/Kolkata");
 
+    private static final String[] DAILY_LEARNING_QUOTES = {
+            ""You don't have to be great to start, but you have to start to be great." — Zig Ziglar",
+            ""Tell me and I forget, teach me and I may remember, involve me and I learn." — Benjamin Franklin",
+            ""Education is not the filling of a pail, but the lighting of a fire." — William Butler Yeats",
+            ""The beautiful thing about learning is that no one can take it away from you." — B.B. King",
+            ""Live as if you were to die tomorrow. Learn as if you were to live forever." — Mahatma Gandhi",
+            ""An investment in knowledge pays the best interest." — Benjamin Franklin",
+            ""Small daily improvements over time lead to stunning results." — Robin Sharma"
+    };
+
     private LinearLayout tilesContainer;
     private TextView txtClock;
-    private Button btnBoxCount;
+    private TextView txtQuote;
     private AlertDialog activeDialog;
 
     private final Handler clockHandler = new Handler(Looper.getMainLooper());
     private final Runnable clockTick = new Runnable() {
         @Override
         public void run() {
-            updateClock();
+            updateClockAndDailyQuote();
             clockHandler.postDelayed(this, 15_000L);
         }
     };
@@ -81,7 +90,7 @@ public final class LauncherActivity extends Activity {
         buildUi();
         enterImmersiveMode();
         rebuildTiles();
-        updateClock();
+        updateClockAndDailyQuote();
     }
 
     @Override
@@ -89,7 +98,7 @@ public final class LauncherActivity extends Activity {
         super.onResume();
         enterImmersiveMode();
         rebuildTiles();
-        updateClock();
+        updateClockAndDailyQuote();
         clockHandler.removeCallbacks(clockTick);
         clockHandler.postDelayed(clockTick, 15_000L);
     }
@@ -117,7 +126,6 @@ public final class LauncherActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // Home launcher should not exit on back press; refresh/focus tiles instead
         enterImmersiveMode();
     }
 
@@ -127,30 +135,17 @@ public final class LauncherActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundResource(R.drawable.bg_cool_diagonal);
-        root.setPadding(28 * dp, 20 * dp, 28 * dp, 20 * dp);
+        root.setPadding(36 * dp, 24 * dp, 36 * dp, 28 * dp);
 
-        // Top bar: IST clock + 3/4 Box toggle + Settings button
+        // Top row: IST Date/Time on left, Settings pill on right
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
 
         txtClock = new TextView(this);
-        txtClock.setTextColor(Color.WHITE);
-        txtClock.setTextSize(20f);
-        txtClock.setTypeface(Typeface.DEFAULT_BOLD);
+        txtClock.setTextColor(0xFFD8E8EC);
+        txtClock.setTextSize(15f);
         topBar.addView(txtClock, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        int curBoxes = LauncherPrefs.getBoxCount(this);
-        btnBoxCount = makePillButton(dp, curBoxes + " Boxes", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                int next = LauncherPrefs.getBoxCount(LauncherActivity.this) == 4 ? 3 : 4;
-                LauncherPrefs.setBoxCount(LauncherActivity.this, next);
-                btnBoxCount.setText(next + " Boxes");
-                rebuildTiles();
-            }
-        });
-        topBar.addView(btnBoxCount);
 
         Button btnSettings = makePillButton(dp, "Settings", new View.OnClickListener() {
             @Override
@@ -162,43 +157,43 @@ public final class LauncherActivity extends Activity {
                 }
             }
         });
-        LinearLayout.LayoutParams setLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, 44 * dp);
-        setLp.leftMargin = 10 * dp;
-        topBar.addView(btnSettings, setLp);
+        topBar.addView(btnSettings);
 
         root.addView(topBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Center quick-launch boxes container
+        // Above-boxes section: Board Title + Daily Learning Quote
+        LinearLayout headerBlock = new LinearLayout(this);
+        headerBlock.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams hbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hbLp.topMargin = 22 * dp;
+        root.addView(headerBlock, hbLp);
+
+        TextView txtTitle = new TextView(this);
+        txtTitle.setText("Senses EDGE Class, 75IP1000");
+        txtTitle.setTextColor(Color.WHITE);
+        txtTitle.setTextSize(28f);
+        txtTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        headerBlock.addView(txtTitle);
+
+        txtQuote = new TextView(this);
+        txtQuote.setTextColor(0xFFD4E6EA);
+        txtQuote.setTextSize(18f);
+        txtQuote.setLineSpacing(4f, 1.15f);
+        LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qLp.topMargin = 8 * dp;
+        headerBlock.addView(txtQuote, qLp);
+
+        // Center row: 4 compact horizontal boxes (3rd box = App Drawer)
         tilesContainer = new LinearLayout(this);
         tilesContainer.setOrientation(LinearLayout.HORIZONTAL);
-        tilesContainer.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        centerLp.topMargin = 18 * dp;
-        centerLp.bottomMargin = 18 * dp;
-        root.addView(tilesContainer, centerLp);
+        tilesContainer.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = 28 * dp;
+        root.addView(tilesContainer, rowLp);
 
-        // Bottom bar: All Apps drawer button + helper hint
-        LinearLayout bottomBar = new LinearLayout(this);
-        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
-        bottomBar.setGravity(Gravity.CENTER_VERTICAL);
-
-        Button btnAllApps = makePillButton(dp, "All Apps", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showAllAppsDialog();
-            }
-        });
-        bottomBar.addView(btnAllApps);
-
-        TextView tip = new TextView(this);
-        tip.setText("Long-press any box to choose its app");
-        tip.setTextColor(0xFFB8CED2);
-        tip.setTextSize(13f);
-        tip.setGravity(Gravity.END);
-        bottomBar.addView(tip, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        root.addView(bottomBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(root);
     }
 
@@ -206,68 +201,82 @@ public final class LauncherActivity extends Activity {
         if (tilesContainer == null) return;
         tilesContainer.removeAllViews();
         int dp = Math.max(1, (int) getResources().getDisplayMetrics().density);
-        int count = LauncherPrefs.getBoxCount(this);
         PackageManager pm = getPackageManager();
 
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < LauncherPrefs.SLOT_COUNT; i++) {
             final int slotIndex = i;
-            String savedPkg = LauncherPrefs.getSlotPackage(this, slotIndex);
-            AppEntry resolved = resolveApp(pm, savedPkg);
+            boolean isDrawerBox = (i == LauncherPrefs.APP_DRAWER_INDEX);
 
             LinearLayout tile = new LinearLayout(this);
             tile.setOrientation(LinearLayout.VERTICAL);
             tile.setGravity(Gravity.CENTER);
             tile.setBackgroundResource(R.drawable.bg_box_tile);
-            tile.setPadding(16 * dp, 20 * dp, 16 * dp, 20 * dp);
+            tile.setPadding(12 * dp, 14 * dp, 12 * dp, 14 * dp);
             tile.setClickable(true);
             tile.setFocusable(true);
 
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-            lp.setMargins(10 * dp, 8 * dp, 10 * dp, 8 * dp);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 112 * dp, 1f);
+            lp.setMargins(8 * dp, 0, 8 * dp, 0);
             tile.setLayoutParams(lp);
 
             ImageView iv = new ImageView(this);
-            int iconPx = 68 * dp;
-            if (resolved != null && resolved.icon != null) {
-                iv.setImageDrawable(resolved.icon);
-            } else {
-                iv.setImageResource(R.drawable.ic_launcher_fg);
-            }
+            int iconPx = 42 * dp;
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            tile.addView(iv, new LinearLayout.LayoutParams(iconPx, iconPx));
 
             TextView tv = new TextView(this);
-            tv.setText(resolved != null ? resolved.label : ("Box " + (slotIndex + 1) + " (Tap to set)"));
             tv.setTextColor(Color.WHITE);
-            tv.setTextSize(16f);
+            tv.setTextSize(14f);
             tv.setTypeface(Typeface.DEFAULT_BOLD);
             tv.setGravity(Gravity.CENTER);
-            tv.setMaxLines(2);
+            tv.setMaxLines(1);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tvLp.topMargin = 14 * dp;
-            tile.addView(tv, tvLp);
+            tvLp.topMargin = 8 * dp;
 
-            final AppEntry targetApp = resolved;
-            tile.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (targetApp != null) {
-                        launchPackage(targetApp.packageName);
-                    } else {
-                        showPickAppForSlotDialog(slotIndex);
+            if (isDrawerBox) {
+                iv.setImageResource(R.drawable.ic_app_drawer);
+                tv.setText("App Drawer");
+                tile.addView(iv, new LinearLayout.LayoutParams(iconPx, iconPx));
+                tile.addView(tv, tvLp);
+                tile.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showAllAppsDialog();
                     }
+                });
+            } else {
+                String savedPkg = LauncherPrefs.getSlotPackage(this, slotIndex);
+                final AppEntry resolved = resolveApp(pm, savedPkg);
+                if (resolved != null && resolved.icon != null) {
+                    iv.setImageDrawable(resolved.icon);
+                } else {
+                    iv.setImageResource(R.drawable.ic_launcher_fg);
                 }
-            });
+                tv.setText(resolved != null ? resolved.label : ("Box " + (slotIndex + 1)));
 
-            tile.setOnLongClickListener(new View.OnLongClickListener() {
-                @Override
-                public boolean onLongClick(View v) {
-                    showPickAppForSlotDialog(slotIndex);
-                    return true;
-                }
-            });
+                tile.addView(iv, new LinearLayout.LayoutParams(iconPx, iconPx));
+                tile.addView(tv, tvLp);
+
+                tile.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (resolved != null) {
+                            launchPackage(resolved.packageName);
+                        } else {
+                            showPickAppForSlotDialog(slotIndex);
+                        }
+                    }
+                });
+
+                tile.setOnLongClickListener(new View.OnLongClickListener() {
+                    @Override
+                    public boolean onLongClick(View v) {
+                        showPickAppForSlotDialog(slotIndex);
+                        return true;
+                    }
+                });
+            }
 
             tilesContainer.addView(tile);
         }
@@ -320,14 +329,14 @@ public final class LauncherActivity extends Activity {
             return;
         }
         String[] labels = new String[apps.size() + 1];
-        labels[0] = "(Clear box)";
+        labels[0] = "(Clear slot)";
         for (int i = 0; i < apps.size(); i++) {
             labels[i + 1] = apps.get(i).label + " (" + apps.get(i).packageName + ")";
         }
 
         dismissDialog();
         activeDialog = new AlertDialog.Builder(this)
-                .setTitle("Assign App to Box " + (slotIndex + 1))
+                .setTitle("Choose App for Box " + (slotIndex + 1))
                 .setItems(labels, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
@@ -416,11 +425,19 @@ public final class LauncherActivity extends Activity {
         }
     }
 
-    private void updateClock() {
-        if (txtClock == null) return;
-        SimpleDateFormat sdf = new SimpleDateFormat("EEE, dd MMM  |  hh:mm a 'IST'", Locale.US);
-        sdf.setTimeZone(IST);
-        txtClock.setText(sdf.format(new Date()));
+    private void updateClockAndDailyQuote() {
+        long now = System.currentTimeMillis();
+        if (txtClock != null) {
+            SimpleDateFormat sdf = new SimpleDateFormat("EEE, dd MMM  |  hh:mm a 'IST'", Locale.US);
+            sdf.setTimeZone(IST);
+            txtClock.setText(sdf.format(new Date(now)));
+        }
+        if (txtQuote != null) {
+            Calendar cal = Calendar.getInstance(IST);
+            cal.setTimeInMillis(now);
+            int dayOfYear = Math.max(0, cal.get(Calendar.DAY_OF_YEAR) - 1);
+            txtQuote.setText(DAILY_LEARNING_QUOTES[dayOfYear % DAILY_LEARNING_QUOTES.length]);
+        }
     }
 
     private Button makePillButton(int dp, String label, View.OnClickListener listener) {
@@ -428,9 +445,9 @@ public final class LauncherActivity extends Activity {
         btn.setText(label);
         btn.setAllCaps(false);
         btn.setTextColor(Color.WHITE);
-        btn.setTextSize(14f);
+        btn.setTextSize(13f);
         btn.setBackgroundResource(R.drawable.bg_pill_btn);
-        btn.setPadding(18 * dp, 8 * dp, 18 * dp, 8 * dp);
+        btn.setPadding(16 * dp, 6 * dp, 16 * dp, 6 * dp);
         btn.setOnClickListener(listener);
         return btn;
     }
