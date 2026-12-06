@@ -41,7 +41,16 @@ jobs:
             echo "RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
             echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
           else
-            keytool -genkeypair -v               -keystore "$GITHUB_WORKSPACE/release.keystore"               -storetype PKCS12               -keyalg RSA               -keysize 2048               -validity 10000               -alias litelauncher               -storepass liteboard123               -keypass liteboard123               -dname "CN=newClassLauncher, OU=Classroom, O=Teacher, L=Bhopal, ST=MP, C=IN"
+            keytool -genkeypair -v \
+              -keystore "$GITHUB_WORKSPACE/release.keystore" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias litelauncher \
+              -storepass liteboard123 \
+              -keypass liteboard123 \
+              -dname "CN=newClassLauncher, OU=Classroom, O=Teacher, L=Bhopal, ST=MP, C=IN"
             echo "RELEASE_STORE_FILE=$GITHUB_WORKSPACE/release.keystore" >> "$GITHUB_ENV"
             echo "RELEASE_STORE_PASSWORD=liteboard123" >> "$GITHUB_ENV"
             echo "RELEASE_KEY_ALIAS=litelauncher" >> "$GITHUB_ENV"
@@ -58,11 +67,11 @@ jobs:
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
           "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
           mkdir -p dist
-          cp "$APK_PATH" dist/newClassLauncher-v1.3.0-beta1-signed.apk
+          cp "$APK_PATH" dist/newClassLauncher-v1.3.0-beta2-signed.apk
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: newClassLauncher-Beta1-APK
-          path: dist/newClassLauncher-v1.3.0-beta1-signed.apk
+          name: newClassLauncher-Beta2-APK
+          path: dist/newClassLauncher-v1.3.0-beta2-signed.apk
           retention-days: 30

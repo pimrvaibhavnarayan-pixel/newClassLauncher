@@ -1,29 +1,37 @@
 package com.classroom.litelauncher;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ComponentCallbacks2;
-import android.content.DialogInterface;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
 import android.widget.Button;
-import android.widget.GridLayout;
+import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.text.SimpleDateFormat;
@@ -37,41 +45,57 @@ import java.util.Locale;
 import java.util.TimeZone;
 
 /**
- * newClassLauncher v1.3.0-beta1 — First Final Beta for Senses EDGE Class, 75IP1000.
- * - Landscape-locked Home screen with cool slate-teal slanted diagonal vector backdrop (0 MB bitmap RAM).
- * - 4 compact horizontal boxes across the center; 3rd box is fixed as App Drawer; large 56dp icons.
- * - Days 1-7 (First Week): displays "Smarter. Faster. Better." / "Elevate Learning with Senses." below the boxes.
- * - After Day 7 (Post-Week-1): automatically replaces the tagline with a huge Clock + Day-of-Week + Date
- *   widget filling the lower area cleanly for balanced visual symmetry.
+ * newClassLauncher v1.3.0-beta2 — Landscape-locked launcher for Senses EDGE Class, 75IP1000.
+ *
+ * Fixes in beta2:
+ * 1. Square-proportioned tiles sized dynamically from screen height/width (~33% screen height)
+ *    with large icons so tiles fill the upper-middle band instead of flat thin rectangles.
+ * 2. Lower widget (Week-1 tagline OR Post-Week-1 huge Clock + Day + Date) fills the lower-left
+ *    region cleanly with proportional typography regardless of display DPI.
+ * 3. Fullscreen black-and-white Focus-style App Drawer (and slot picker) using a pure black
+ *    background and crisp white ListView with instant search filter — zero primitive AlertDialogs.
+ * 4. Proper Unicode curly quotes in DAILY_LEARNING_QUOTES (zero unescaped double-quote syntax bugs).
  */
 public final class LauncherActivity extends Activity {
     private static final TimeZone IST = TimeZone.getTimeZone("Asia/Kolkata");
     private static final long FIRST_WEEK_MS = 7L * 24L * 3600_000L;
 
     private static final String[] DAILY_LEARNING_QUOTES = {
-            "\"You don't have to be great to start, but you have to start to be great.\" — Zig Ziglar",
-            "\"Tell me and I forget, teach me and I may remember, involve me and I learn.\" — Benjamin Franklin",
-            "\"Education is not the filling of a pail, but the lighting of a fire.\" — William Butler Yeats",
-            "\"The beautiful thing about learning is that no one can take it away from you.\" — B.B. King",
-            "\"Live as if you were to die tomorrow. Learn as if you were to live forever.\" — Mahatma Gandhi",
-            "\"An investment in knowledge pays the best interest.\" — Benjamin Franklin",
-            "\"Small daily improvements over time lead to stunning results.\" — Robin Sharma"
+            "\u201CYou don't have to be great to start, but you have to start to be great.\u201D \u2014 Zig Ziglar",
+            "\u201CTell me and I forget, teach me and I may remember, involve me and I learn.\u201D \u2014 Benjamin Franklin",
+            "\u201CEducation is not the filling of a pail, but the lighting of a fire.\u201D \u2014 William Butler Yeats",
+            "\u201CThe beautiful thing about learning is that no one can take it away from you.\u201D \u2014 B.B. King",
+            "\u201CLive as if you were to die tomorrow. Learn as if you were to live forever.\u201D \u2014 Mahatma Gandhi",
+            "\u201CAn investment in knowledge pays the best interest.\u201D \u2014 Benjamin Franklin",
+            "\u201CSmall daily improvements over time lead to stunning results.\u201D \u2014 Robin Sharma"
     };
 
     private LinearLayout tilesContainer;
     private TextView txtTopClock;
     private TextView txtQuote;
 
-    // Week 1 lower tagline block
+    // Week 1 lower tagline block (fills bottom-left red zone)
     private LinearLayout taglineBlock;
 
-    // Post-Week-1 huge Clock + DayOfWeek + Date widget block
+    // Post-Week-1 huge Clock + DayOfWeek + Date widget (fills bottom-left red zone)
     private LinearLayout hugeClockWidget;
     private TextView txtHugeTime;
     private TextView txtHugeAmPm;
     private TextView txtHugeDayDate;
 
-    private AlertDialog activeDialog;
+    // Focus-style Fullscreen Black & White App Drawer overlay
+    private LinearLayout drawerOverlay;
+    private TextView txtDrawerHeader;
+    private EditText edtDrawerSearch;
+    private ListView drawerListView;
+    private DrawerListAdapter drawerAdapter;
+    private final List<AppEntry> allLaunchableApps = new ArrayList<>();
+    private final List<AppEntry> filteredApps = new ArrayList<>();
+    // -1 = normal app drawer (launch app); 0..3 = assign selected app to that home tile slot
+    private int drawerPickerSlotIndex = -1;
+
+    private int screenW;
+    private int screenH;
 
     private final Handler clockHandler = new Handler(Looper.getMainLooper());
     private final Runnable clockTick = new Runnable() {
@@ -86,11 +110,13 @@ public final class LauncherActivity extends Activity {
         final String label;
         final String packageName;
         final Drawable icon;
+        final boolean isClearOption;
 
-        AppEntry(String label, String packageName, Drawable icon) {
+        AppEntry(String label, String packageName, Drawable icon, boolean isClearOption) {
             this.label = label;
             this.packageName = packageName;
             this.icon = icon;
+            this.isClearOption = isClearOption;
         }
     }
 
@@ -99,6 +125,10 @@ public final class LauncherActivity extends Activity {
         super.onCreate(savedInstanceState);
         setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        screenW = Math.max(dm.widthPixels, dm.heightPixels);
+        screenH = Math.min(dm.widthPixels, dm.heightPixels);
 
         LauncherPrefs.getOrInitFirstLaunchMs(this, System.currentTimeMillis());
         buildUi();
@@ -127,41 +157,52 @@ public final class LauncherActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         clockHandler.removeCallbacks(clockTick);
-        dismissDialog();
     }
 
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            dismissDialog();
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && !isDrawerOpen()) {
+            allLaunchableApps.clear();
+            filteredApps.clear();
         }
     }
 
     @Override
     public void onBackPressed() {
+        if (isDrawerOpen()) {
+            closeDrawerOverlay();
+            return;
+        }
         enterImmersiveMode();
     }
 
     private void buildUi() {
-        int dp = Math.max(1, (int) getResources().getDisplayMetrics().density);
+        int padX = Math.max(24, (int) (screenW * 0.032f));
+        int padTop = Math.max(16, (int) (screenH * 0.030f));
+        int padBottom = Math.max(20, (int) (screenH * 0.042f));
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundResource(R.drawable.bg_cool_diagonal);
-        root.setPadding(36 * dp, 24 * dp, 36 * dp, 28 * dp);
+        FrameLayout frameRoot = new FrameLayout(this);
 
-        // Top row: compact IST Date/Time on left, Settings pill on right
+        // ============================================================
+        // Layer 1: Main Home Screen
+        // ============================================================
+        LinearLayout homeRoot = new LinearLayout(this);
+        homeRoot.setOrientation(LinearLayout.VERTICAL);
+        homeRoot.setBackgroundResource(R.drawable.bg_cool_diagonal);
+        homeRoot.setPadding(padX, padTop, padX, padBottom);
+
+        // 1) Top Row: IST Date/Time (left) + Settings button (right)
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
 
         txtTopClock = new TextView(this);
         txtTopClock.setTextColor(0xFFD8E8EC);
-        txtTopClock.setTextSize(15f);
+        txtTopClock.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.024f);
         topBar.addView(txtTopClock, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button btnSettings = makePillButton(dp, "Settings", new View.OnClickListener() {
+        Button btnSettings = makePillButton("Settings", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 try {
@@ -172,77 +213,89 @@ public final class LauncherActivity extends Activity {
             }
         });
         topBar.addView(btnSettings);
+        homeRoot.addView(topBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        root.addView(topBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // Above-boxes section: Board Title + Daily Learning Quote
+        // 2) Header Block: Board Title + Daily Learning Quote
         LinearLayout headerBlock = new LinearLayout(this);
         headerBlock.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams hbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hbLp.topMargin = 18 * dp;
-        root.addView(headerBlock, hbLp);
+        hbLp.topMargin = (int) (screenH * 0.018f);
+        homeRoot.addView(headerBlock, hbLp);
 
         TextView txtTitle = new TextView(this);
         txtTitle.setText("Senses EDGE Class, 75IP1000");
         txtTitle.setTextColor(Color.WHITE);
-        txtTitle.setTextSize(28f);
+        txtTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.044f);
         txtTitle.setTypeface(Typeface.DEFAULT_BOLD);
         headerBlock.addView(txtTitle);
 
         txtQuote = new TextView(this);
         txtQuote.setTextColor(0xFFD4E6EA);
-        txtQuote.setTextSize(18f);
-        txtQuote.setLineSpacing(4f, 1.15f);
+        txtQuote.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.027f);
+        txtQuote.setMaxLines(2);
+        txtQuote.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        qLp.topMargin = 6 * dp;
+        qLp.topMargin = (int) (screenH * 0.008f);
         headerBlock.addView(txtQuote, qLp);
 
-        // Center row: 4 compact horizontal boxes (3rd box = App Drawer) with 56dp icons
+        // 3) Center Row: 4 Square-Proportioned Tiles (filling the yellow boxes band)
         tilesContainer = new LinearLayout(this);
         tilesContainer.setOrientation(LinearLayout.HORIZONTAL);
         tilesContainer.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.topMargin = 22 * dp;
-        root.addView(tilesContainer, rowLp);
+        rowLp.topMargin = (int) (screenH * 0.032f);
+        homeRoot.addView(tilesContainer, rowLp);
 
-        // Lower Region 1 (First 7 Days): "Smarter. Faster. Better." / "Elevate Learning with Senses."
+        // 4) Lower Region (fills the red rectangle area cleanly at the bottom-left)
+        LinearLayout footerRow = new LinearLayout(this);
+        footerRow.setOrientation(LinearLayout.HORIZONTAL);
+        footerRow.setGravity(Gravity.BOTTOM);
+        LinearLayout.LayoutParams footerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        footerLp.topMargin = (int) (screenH * 0.035f);
+        homeRoot.addView(footerRow, footerLp);
+
+        FrameLayout lowerWidgetContainer = new FrameLayout(this);
+        LinearLayout.LayoutParams lwcLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        footerRow.addView(lowerWidgetContainer, lwcLp);
+
+        // Lower Widget A (First 7 Days): Large Tagline filling the red rectangle
         taglineBlock = new LinearLayout(this);
         taglineBlock.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tagLp.topMargin = 26 * dp;
-        root.addView(taglineBlock, tagLp);
+        taglineBlock.setGravity(Gravity.BOTTOM | Gravity.START);
+        FrameLayout.LayoutParams tagLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        lowerWidgetContainer.addView(taglineBlock, tagLp);
 
         TextView txtBoldLine = new TextView(this);
         txtBoldLine.setText("Smarter. Faster. Better.");
         txtBoldLine.setTextColor(Color.WHITE);
-        txtBoldLine.setTextSize(28f);
+        txtBoldLine.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.068f);
         txtBoldLine.setTypeface(Typeface.DEFAULT_BOLD);
+        txtBoldLine.setIncludeFontPadding(false);
         taglineBlock.addView(txtBoldLine);
 
         TextView txtSubLine = new TextView(this);
         txtSubLine.setText("Elevate Learning with Senses.");
         txtSubLine.setTextColor(0xFFD4E6EA);
-        txtSubLine.setTextSize(22f);
+        txtSubLine.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.048f);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = 4 * dp;
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = (int) (screenH * 0.014f);
         taglineBlock.addView(txtSubLine, subLp);
 
-        // Lower Region 2 (After 7 Days): Huge Clock + Day of Week + Date Widget + Right Sparkle
+        // Lower Widget B (After 7 Days): Huge Clock + DayOfWeek + Date filling the red rectangle
         hugeClockWidget = new LinearLayout(this);
-        hugeClockWidget.setOrientation(LinearLayout.HORIZONTAL);
-        hugeClockWidget.setGravity(Gravity.BOTTOM);
-        LinearLayout.LayoutParams hcLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        hcLp.topMargin = 18 * dp;
-        root.addView(hugeClockWidget, hcLp);
-
-        LinearLayout clockTextCol = new LinearLayout(this);
-        clockTextCol.setOrientation(LinearLayout.VERTICAL);
+        hugeClockWidget.setOrientation(LinearLayout.VERTICAL);
+        hugeClockWidget.setGravity(Gravity.BOTTOM | Gravity.START);
+        FrameLayout.LayoutParams hcLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        lowerWidgetContainer.addView(hugeClockWidget, hcLp);
 
         LinearLayout timeRow = new LinearLayout(this);
         timeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -250,46 +303,260 @@ public final class LauncherActivity extends Activity {
 
         txtHugeTime = new TextView(this);
         txtHugeTime.setTextColor(Color.WHITE);
-        txtHugeTime.setTextSize(54f);
+        txtHugeTime.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.135f);
         txtHugeTime.setTypeface(Typeface.DEFAULT_BOLD);
         txtHugeTime.setIncludeFontPadding(false);
         timeRow.addView(txtHugeTime);
 
         txtHugeAmPm = new TextView(this);
         txtHugeAmPm.setTextColor(0xFF2EC4B6);
-        txtHugeAmPm.setTextSize(22f);
+        txtHugeAmPm.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.044f);
         txtHugeAmPm.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams ampmLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ampmLp.leftMargin = 10 * dp;
-        ampmLp.bottomMargin = 6 * dp;
+        ampmLp.leftMargin = (int) (screenW * 0.012f);
+        ampmLp.bottomMargin = (int) (screenH * 0.016f);
         timeRow.addView(txtHugeAmPm, ampmLp);
 
-        clockTextCol.addView(timeRow);
+        hugeClockWidget.addView(timeRow);
 
         txtHugeDayDate = new TextView(this);
         txtHugeDayDate.setTextColor(0xFFD4E6EA);
-        txtHugeDayDate.setTextSize(22f);
+        txtHugeDayDate.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.044f);
         LinearLayout.LayoutParams ddLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ddLp.topMargin = 4 * dp;
-        clockTextCol.addView(txtHugeDayDate, ddLp);
+        ddLp.topMargin = (int) (screenH * 0.008f);
+        hugeClockWidget.addView(txtHugeDayDate, ddLp);
 
-        hugeClockWidget.addView(clockTextCol, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
+        // Subtle bottom-right sparkle anchor
+        int sparkleSize = Math.max(28, (int) (screenH * 0.050f));
         ImageView sparkleIcon = new ImageView(this);
         sparkleIcon.setImageResource(R.drawable.ic_sparkle);
-        hugeClockWidget.addView(sparkleIcon, new LinearLayout.LayoutParams(30 * dp, 30 * dp));
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(sparkleSize, sparkleSize);
+        spLp.leftMargin = (int) (screenW * 0.02f);
+        footerRow.addView(sparkleIcon, spLp);
 
-        setContentView(root);
+        frameRoot.addView(homeRoot, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // ============================================================
+        // Layer 2: Fullscreen Black & White Focus-Style App Drawer
+        // ============================================================
+        buildFocusDrawerOverlay(frameRoot);
+
+        setContentView(frameRoot);
+    }
+
+    private void buildFocusDrawerOverlay(FrameLayout frameRoot) {
+        int padX = Math.max(32, (int) (screenW * 0.055f));
+        int padY = Math.max(24, (int) (screenH * 0.040f));
+
+        drawerOverlay = new LinearLayout(this);
+        drawerOverlay.setOrientation(LinearLayout.VERTICAL);
+        drawerOverlay.setBackgroundColor(Color.BLACK);
+        drawerOverlay.setPadding(padX, padY, padX, padY);
+        drawerOverlay.setVisibility(View.GONE);
+        drawerOverlay.setClickable(true);
+        drawerOverlay.setFocusable(true);
+
+        // Minimal monochrome header row: Title on left + clean "Close" on right
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        txtDrawerHeader = new TextView(this);
+        txtDrawerHeader.setText("All Apps");
+        txtDrawerHeader.setTextColor(Color.WHITE);
+        txtDrawerHeader.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.042f);
+        txtDrawerHeader.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        topRow.addView(txtDrawerHeader, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView btnClose = new TextView(this);
+        btnClose.setText("\u2715");
+        btnClose.setTextColor(Color.WHITE);
+        btnClose.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.040f);
+        int closePad = Math.max(12, (int) (screenH * 0.015f));
+        btnClose.setPadding(closePad * 2, closePad, closePad, closePad);
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                closeDrawerOverlay();
+            }
+        });
+        topRow.addView(btnClose);
+        drawerOverlay.addView(topRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Clean minimalist search field (white text on pure black)
+        edtDrawerSearch = new EditText(this);
+        edtDrawerSearch.setHint("Search apps...");
+        edtDrawerSearch.setHintTextColor(0xFF777777);
+        edtDrawerSearch.setTextColor(Color.WHITE);
+        edtDrawerSearch.setBackgroundColor(Color.TRANSPARENT);
+        edtDrawerSearch.setSingleLine(true);
+        edtDrawerSearch.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.032f);
+        int searchPadV = Math.max(10, (int) (screenH * 0.016f));
+        edtDrawerSearch.setPadding(0, searchPadV, 0, searchPadV);
+        edtDrawerSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                applyDrawerFilter(s == null ? "" : s.toString());
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        searchLp.topMargin = (int) (screenH * 0.010f);
+        drawerOverlay.addView(edtDrawerSearch, searchLp);
+
+        // Subtle crisp 1px monochrome divider
+        View divider = new View(this);
+        divider.setBackgroundColor(0x33FFFFFF);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 2);
+        divLp.bottomMargin = (int) (screenH * 0.014f);
+        drawerOverlay.addView(divider, divLp);
+
+        // Focus-style pure black-and-white vertical ListView
+        drawerListView = new ListView(this);
+        drawerListView.setBackgroundColor(Color.BLACK);
+        drawerListView.setCacheColorHint(Color.BLACK);
+        drawerListView.setDivider(new ColorDrawable(0x18FFFFFF));
+        drawerListView.setDividerHeight(1);
+        drawerListView.setVerticalScrollBarEnabled(true);
+        drawerListView.setFastScrollEnabled(true);
+
+        drawerAdapter = new DrawerListAdapter();
+        drawerListView.setAdapter(drawerAdapter);
+        drawerListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position < 0 || position >= filteredApps.size()) return;
+                AppEntry chosen = filteredApps.get(position);
+                int slot = drawerPickerSlotIndex;
+                closeDrawerOverlay();
+                if (slot >= 0) {
+                    if (chosen.isClearOption) {
+                        LauncherPrefs.setSlotPackage(LauncherActivity.this, slot, "");
+                    } else {
+                        LauncherPrefs.setSlotPackage(LauncherActivity.this, slot, chosen.packageName);
+                    }
+                    rebuildTiles();
+                } else {
+                    launchPackage(chosen.packageName);
+                }
+            }
+        });
+
+        drawerOverlay.addView(drawerListView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        frameRoot.addView(drawerOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void openDrawerOverlay(int pickerSlotIndex) {
+        drawerPickerSlotIndex = pickerSlotIndex;
+        allLaunchableApps.clear();
+        if (pickerSlotIndex >= 0) {
+            txtDrawerHeader.setText("Choose App for Box " + (pickerSlotIndex + 1));
+            allLaunchableApps.add(new AppEntry("Clear Box " + (pickerSlotIndex + 1), "", null, true));
+        } else {
+            txtDrawerHeader.setText("All Apps");
+        }
+        allLaunchableApps.addAll(queryLaunchableApps());
+        edtDrawerSearch.setText("");
+        applyDrawerFilter("");
+        drawerOverlay.setVisibility(View.VISIBLE);
+        drawerListView.setSelection(0);
+    }
+
+    private void closeDrawerOverlay() {
+        hideKeyboard();
+        if (drawerOverlay != null) {
+            drawerOverlay.setVisibility(View.GONE);
+        }
+        drawerPickerSlotIndex = -1;
+        enterImmersiveMode();
+    }
+
+    private boolean isDrawerOpen() {
+        return drawerOverlay != null && drawerOverlay.getVisibility() == View.VISIBLE;
+    }
+
+    private void applyDrawerFilter(String query) {
+        String q = query.trim().toLowerCase(Locale.US);
+        filteredApps.clear();
+        for (int i = 0; i < allLaunchableApps.size(); i++) {
+            AppEntry e = allLaunchableApps.get(i);
+            if (q.isEmpty() || e.isClearOption || e.label.toLowerCase(Locale.US).contains(q)) {
+                filteredApps.add(e);
+            }
+        }
+        if (drawerAdapter != null) {
+            drawerAdapter.notifyDataSetChanged();
+        }
+    }
+
+    private void hideKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && edtDrawerSearch != null) {
+                imm.hideSoftInputFromWindow(edtDrawerSearch.getWindowToken(), 0);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private final class DrawerListAdapter extends BaseAdapter {
+        @Override
+        public int getCount() {
+            return filteredApps.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return filteredApps.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            TextView tv;
+            if (convertView instanceof TextView) {
+                tv = (TextView) convertView;
+            } else {
+                tv = new TextView(LauncherActivity.this);
+                int padV = Math.max(16, (int) (screenH * 0.024f));
+                int padH = Math.max(8, (int) (screenW * 0.008f));
+                tv.setPadding(padH, padV, padH, padV);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.036f);
+                tv.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+                tv.setSingleLine(true);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                tv.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            }
+            AppEntry entry = filteredApps.get(position);
+            tv.setText(entry.label);
+            tv.setTextColor(entry.isClearOption ? 0xFF999999 : Color.WHITE);
+            return tv;
+        }
     }
 
     private void rebuildTiles() {
         if (tilesContainer == null) return;
         tilesContainer.removeAllViews();
-        int dp = Math.max(1, (int) getResources().getDisplayMetrics().density);
         PackageManager pm = getPackageManager();
+
+        // Compute square-proportioned tile dimensions matching the yellow boxes (~34% of screen height)
+        int tileHeight = (int) (screenH * 0.34f);
+        int marginH = Math.max(8, (int) (screenW * 0.008f));
+        int tilePad = Math.max(12, (int) (tileHeight * 0.08f));
+        int iconPx = Math.max(56, (int) (tileHeight * 0.34f));
+        float labelPx = Math.max(16f, tileHeight * 0.095f);
 
         for (int i = 0; i < LauncherPrefs.SLOT_COUNT; i++) {
             final int slotIndex = i;
@@ -299,28 +566,27 @@ public final class LauncherActivity extends Activity {
             tile.setOrientation(LinearLayout.VERTICAL);
             tile.setGravity(Gravity.CENTER);
             tile.setBackgroundResource(R.drawable.bg_box_tile);
-            tile.setPadding(12 * dp, 12 * dp, 12 * dp, 12 * dp);
+            tile.setPadding(tilePad, tilePad, tilePad, tilePad);
             tile.setClickable(true);
             tile.setFocusable(true);
 
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 122 * dp, 1f);
-            lp.setMargins(8 * dp, 0, 8 * dp, 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, tileHeight, 1f);
+            lp.setMargins(i == 0 ? 0 : marginH, 0, i == LauncherPrefs.SLOT_COUNT - 1 ? 0 : marginH, 0);
             tile.setLayoutParams(lp);
 
             ImageView iv = new ImageView(this);
-            int iconPx = 56 * dp;
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
 
             TextView tv = new TextView(this);
             tv.setTextColor(Color.WHITE);
-            tv.setTextSize(14f);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, labelPx);
             tv.setTypeface(Typeface.DEFAULT_BOLD);
             tv.setGravity(Gravity.CENTER);
             tv.setMaxLines(1);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tvLp.topMargin = 8 * dp;
+            tvLp.topMargin = (int) (tileHeight * 0.075f);
 
             if (isDrawerBox) {
                 iv.setImageResource(R.drawable.ic_app_drawer);
@@ -330,7 +596,7 @@ public final class LauncherActivity extends Activity {
                 tile.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        showAllAppsDialog();
+                        openDrawerOverlay(-1);
                     }
                 });
             } else {
@@ -352,7 +618,7 @@ public final class LauncherActivity extends Activity {
                         if (resolved != null) {
                             launchPackage(resolved.packageName);
                         } else {
-                            showPickAppForSlotDialog(slotIndex);
+                            openDrawerOverlay(slotIndex);
                         }
                     }
                 });
@@ -360,7 +626,7 @@ public final class LauncherActivity extends Activity {
                 tile.setOnLongClickListener(new View.OnLongClickListener() {
                     @Override
                     public boolean onLongClick(View v) {
-                        showPickAppForSlotDialog(slotIndex);
+                        openDrawerOverlay(slotIndex);
                         return true;
                     }
                 });
@@ -378,7 +644,7 @@ public final class LauncherActivity extends Activity {
             ResolveInfo ri = pm.resolveActivity(launch, 0);
             CharSequence lbl = ri != null ? ri.loadLabel(pm) : pkg;
             Drawable ic = ri != null ? ri.loadIcon(pm) : pm.getApplicationIcon(pkg);
-            return new AppEntry(lbl.toString(), pkg, ic);
+            return new AppEntry(lbl.toString(), pkg, ic, false);
         } catch (Throwable e) {
             return null;
         }
@@ -397,8 +663,7 @@ public final class LauncherActivity extends Activity {
                 String pkg = ri.activityInfo.packageName;
                 if (selfPkg.equals(pkg)) continue;
                 String lbl = ri.loadLabel(pm).toString();
-                Drawable ic = ri.loadIcon(pm);
-                out.add(new AppEntry(lbl, pkg, ic));
+                out.add(new AppEntry(lbl, pkg, null, false));
             }
         }
         Collections.sort(out, new Comparator<AppEntry>() {
@@ -408,95 +673,6 @@ public final class LauncherActivity extends Activity {
             }
         });
         return out;
-    }
-
-    private void showPickAppForSlotDialog(final int slotIndex) {
-        final List<AppEntry> apps = queryLaunchableApps();
-        if (apps.isEmpty()) {
-            Toast.makeText(this, "No launchable apps found", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String[] labels = new String[apps.size() + 1];
-        labels[0] = "(Clear slot)";
-        for (int i = 0; i < apps.size(); i++) {
-            labels[i + 1] = apps.get(i).label + " (" + apps.get(i).packageName + ")";
-        }
-
-        dismissDialog();
-        activeDialog = new AlertDialog.Builder(this)
-                .setTitle("Choose App for Box " + (slotIndex + 1))
-                .setItems(labels, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        if (which == 0) {
-                            LauncherPrefs.setSlotPackage(LauncherActivity.this, slotIndex, "");
-                        } else {
-                            LauncherPrefs.setSlotPackage(LauncherActivity.this, slotIndex, apps.get(which - 1).packageName);
-                        }
-                        rebuildTiles();
-                    }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
-    private void showAllAppsDialog() {
-        final List<AppEntry> apps = queryLaunchableApps();
-        int dp = Math.max(1, (int) getResources().getDisplayMetrics().density);
-
-        ScrollView sv = new ScrollView(this);
-        GridLayout grid = new GridLayout(this);
-        grid.setColumnCount(4);
-        grid.setPadding(16 * dp, 16 * dp, 16 * dp, 16 * dp);
-
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        int cellW = Math.max(120 * dp, (screenW - 120 * dp) / 4);
-
-        for (int i = 0; i < apps.size(); i++) {
-            final AppEntry app = apps.get(i);
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.VERTICAL);
-            item.setGravity(Gravity.CENTER);
-            item.setPadding(10 * dp, 12 * dp, 10 * dp, 12 * dp);
-            item.setClickable(true);
-
-            ImageView iv = new ImageView(this);
-            iv.setImageDrawable(app.icon);
-            item.addView(iv, new LinearLayout.LayoutParams(48 * dp, 48 * dp));
-
-            TextView tv = new TextView(this);
-            tv.setText(app.label);
-            tv.setTextColor(Color.WHITE);
-            tv.setTextSize(13f);
-            tv.setGravity(Gravity.CENTER);
-            tv.setMaxLines(2);
-            tv.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tvLp.topMargin = 6 * dp;
-            item.addView(tv, tvLp);
-
-            item.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    dismissDialog();
-                    launchPackage(app.packageName);
-                }
-            });
-
-            GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
-            glp.width = cellW;
-            glp.setMargins(6 * dp, 6 * dp, 6 * dp, 6 * dp);
-            grid.addView(item, glp);
-        }
-        sv.addView(grid);
-
-        dismissDialog();
-        activeDialog = new AlertDialog.Builder(this)
-                .setTitle("All Apps")
-                .setView(sv)
-                .setPositiveButton("Close", null)
-                .show();
     }
 
     private void launchPackage(String pkg) {
@@ -552,26 +728,18 @@ public final class LauncherActivity extends Activity {
         }
     }
 
-    private Button makePillButton(int dp, String label, View.OnClickListener listener) {
+    private Button makePillButton(String label, View.OnClickListener listener) {
         Button btn = new Button(this);
         btn.setText(label);
         btn.setAllCaps(false);
         btn.setTextColor(Color.WHITE);
-        btn.setTextSize(13f);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.022f);
         btn.setBackgroundResource(R.drawable.bg_pill_btn);
-        btn.setPadding(16 * dp, 6 * dp, 16 * dp, 6 * dp);
+        int padH = Math.max(18, (int) (screenW * 0.016f));
+        int padV = Math.max(8, (int) (screenH * 0.012f));
+        btn.setPadding(padH, padV, padH, padV);
         btn.setOnClickListener(listener);
         return btn;
-    }
-
-    private void dismissDialog() {
-        try {
-            if (activeDialog != null && activeDialog.isShowing()) {
-                activeDialog.dismiss();
-            }
-        } catch (Throwable ignored) {
-        }
-        activeDialog = null;
     }
 
     private void enterImmersiveMode() {
