@@ -37,35 +37,48 @@ import java.util.Locale;
 import java.util.TimeZone;
 
 /**
- * newClassLauncher v1.1 — Landscape-locked launcher for Senses EDGE Class, 75IP1000.
- * - 4 compact horizontal quick-launch boxes; 3rd box is App Drawer.
- * - Top header shows IST date/time + Settings; above boxes shows board title + daily learning quote.
- * - No "# Boxes" button, no bottom "All Apps" button, and no cluttering bottom tagline text.
+ * newClassLauncher v1.3.0-beta1 — First Final Beta for Senses EDGE Class, 75IP1000.
+ * - Landscape-locked Home screen with cool slate-teal slanted diagonal vector backdrop (0 MB bitmap RAM).
+ * - 4 compact horizontal boxes across the center; 3rd box is fixed as App Drawer; large 56dp icons.
+ * - Days 1-7 (First Week): displays "Smarter. Faster. Better." / "Elevate Learning with Senses." below the boxes.
+ * - After Day 7 (Post-Week-1): automatically replaces the tagline with a huge Clock + Day-of-Week + Date
+ *   widget filling the lower area cleanly for balanced visual symmetry.
  */
 public final class LauncherActivity extends Activity {
     private static final TimeZone IST = TimeZone.getTimeZone("Asia/Kolkata");
+    private static final long FIRST_WEEK_MS = 7L * 24L * 3600_000L;
 
     private static final String[] DAILY_LEARNING_QUOTES = {
-            "\"You don't have to be great to start, but you have to start to be great.\" — Zig Ziglar",
-            "\"Tell me and I forget, teach me and I may remember, involve me and I learn.\" — Benjamin Franklin",
-            "\"Education is not the filling of a pail, but the lighting of a fire.\" — William Butler Yeats",
-            "\"The beautiful thing about learning is that no one can take it away from you.\" — B.B. King",
-            "\"Live as if you were to die tomorrow. Learn as if you were to live forever.\" — Mahatma Gandhi",
-            "\"An investment in knowledge pays the best interest.\" — Benjamin Franklin",
-            "\"Small daily improvements over time lead to stunning results.\" — Robin Sharma"
+            ""You don't have to be great to start, but you have to start to be great." — Zig Ziglar",
+            ""Tell me and I forget, teach me and I may remember, involve me and I learn." — Benjamin Franklin",
+            ""Education is not the filling of a pail, but the lighting of a fire." — William Butler Yeats",
+            ""The beautiful thing about learning is that no one can take it away from you." — B.B. King",
+            ""Live as if you were to die tomorrow. Learn as if you were to live forever." — Mahatma Gandhi",
+            ""An investment in knowledge pays the best interest." — Benjamin Franklin",
+            ""Small daily improvements over time lead to stunning results." — Robin Sharma"
     };
 
     private LinearLayout tilesContainer;
-    private TextView txtClock;
+    private TextView txtTopClock;
     private TextView txtQuote;
+
+    // Week 1 lower tagline block
+    private LinearLayout taglineBlock;
+
+    // Post-Week-1 huge Clock + DayOfWeek + Date widget block
+    private LinearLayout hugeClockWidget;
+    private TextView txtHugeTime;
+    private TextView txtHugeAmPm;
+    private TextView txtHugeDayDate;
+
     private AlertDialog activeDialog;
 
     private final Handler clockHandler = new Handler(Looper.getMainLooper());
     private final Runnable clockTick = new Runnable() {
         @Override
         public void run() {
-            updateClockAndDailyQuote();
-            clockHandler.postDelayed(this, 15_000L);
+            updateClockQuoteAndFooter();
+            clockHandler.postDelayed(this, 10_000L);
         }
     };
 
@@ -87,10 +100,11 @@ public final class LauncherActivity extends Activity {
         setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
+        LauncherPrefs.getOrInitFirstLaunchMs(this, System.currentTimeMillis());
         buildUi();
         enterImmersiveMode();
         rebuildTiles();
-        updateClockAndDailyQuote();
+        updateClockQuoteAndFooter();
     }
 
     @Override
@@ -98,9 +112,9 @@ public final class LauncherActivity extends Activity {
         super.onResume();
         enterImmersiveMode();
         rebuildTiles();
-        updateClockAndDailyQuote();
+        updateClockQuoteAndFooter();
         clockHandler.removeCallbacks(clockTick);
-        clockHandler.postDelayed(clockTick, 15_000L);
+        clockHandler.postDelayed(clockTick, 10_000L);
     }
 
     @Override
@@ -137,15 +151,15 @@ public final class LauncherActivity extends Activity {
         root.setBackgroundResource(R.drawable.bg_cool_diagonal);
         root.setPadding(36 * dp, 24 * dp, 36 * dp, 28 * dp);
 
-        // Top row: IST Date/Time on left, Settings pill on right
+        // Top row: compact IST Date/Time on left, Settings pill on right
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
 
-        txtClock = new TextView(this);
-        txtClock.setTextColor(0xFFD8E8EC);
-        txtClock.setTextSize(15f);
-        topBar.addView(txtClock, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        txtTopClock = new TextView(this);
+        txtTopClock.setTextColor(0xFFD8E8EC);
+        txtTopClock.setTextSize(15f);
+        topBar.addView(txtTopClock, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         Button btnSettings = makePillButton(dp, "Settings", new View.OnClickListener() {
             @Override
@@ -166,7 +180,7 @@ public final class LauncherActivity extends Activity {
         headerBlock.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams hbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hbLp.topMargin = 22 * dp;
+        hbLp.topMargin = 18 * dp;
         root.addView(headerBlock, hbLp);
 
         TextView txtTitle = new TextView(this);
@@ -182,17 +196,91 @@ public final class LauncherActivity extends Activity {
         txtQuote.setLineSpacing(4f, 1.15f);
         LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        qLp.topMargin = 8 * dp;
+        qLp.topMargin = 6 * dp;
         headerBlock.addView(txtQuote, qLp);
 
-        // Center row: 4 compact horizontal boxes (3rd box = App Drawer)
+        // Center row: 4 compact horizontal boxes (3rd box = App Drawer) with 56dp icons
         tilesContainer = new LinearLayout(this);
         tilesContainer.setOrientation(LinearLayout.HORIZONTAL);
         tilesContainer.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.topMargin = 28 * dp;
+        rowLp.topMargin = 22 * dp;
         root.addView(tilesContainer, rowLp);
+
+        // Lower Region 1 (First 7 Days): "Smarter. Faster. Better." / "Elevate Learning with Senses."
+        taglineBlock = new LinearLayout(this);
+        taglineBlock.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tagLp.topMargin = 26 * dp;
+        root.addView(taglineBlock, tagLp);
+
+        TextView txtBoldLine = new TextView(this);
+        txtBoldLine.setText("Smarter. Faster. Better.");
+        txtBoldLine.setTextColor(Color.WHITE);
+        txtBoldLine.setTextSize(28f);
+        txtBoldLine.setTypeface(Typeface.DEFAULT_BOLD);
+        taglineBlock.addView(txtBoldLine);
+
+        TextView txtSubLine = new TextView(this);
+        txtSubLine.setText("Elevate Learning with Senses.");
+        txtSubLine.setTextColor(0xFFD4E6EA);
+        txtSubLine.setTextSize(22f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = 4 * dp;
+        taglineBlock.addView(txtSubLine, subLp);
+
+        // Lower Region 2 (After 7 Days): Huge Clock + Day of Week + Date Widget + Right Sparkle
+        hugeClockWidget = new LinearLayout(this);
+        hugeClockWidget.setOrientation(LinearLayout.HORIZONTAL);
+        hugeClockWidget.setGravity(Gravity.BOTTOM);
+        LinearLayout.LayoutParams hcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        hcLp.topMargin = 18 * dp;
+        root.addView(hugeClockWidget, hcLp);
+
+        LinearLayout clockTextCol = new LinearLayout(this);
+        clockTextCol.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout timeRow = new LinearLayout(this);
+        timeRow.setOrientation(LinearLayout.HORIZONTAL);
+        timeRow.setGravity(Gravity.BOTTOM);
+
+        txtHugeTime = new TextView(this);
+        txtHugeTime.setTextColor(Color.WHITE);
+        txtHugeTime.setTextSize(54f);
+        txtHugeTime.setTypeface(Typeface.DEFAULT_BOLD);
+        txtHugeTime.setIncludeFontPadding(false);
+        timeRow.addView(txtHugeTime);
+
+        txtHugeAmPm = new TextView(this);
+        txtHugeAmPm.setTextColor(0xFF2EC4B6);
+        txtHugeAmPm.setTextSize(22f);
+        txtHugeAmPm.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams ampmLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ampmLp.leftMargin = 10 * dp;
+        ampmLp.bottomMargin = 6 * dp;
+        timeRow.addView(txtHugeAmPm, ampmLp);
+
+        clockTextCol.addView(timeRow);
+
+        txtHugeDayDate = new TextView(this);
+        txtHugeDayDate.setTextColor(0xFFD4E6EA);
+        txtHugeDayDate.setTextSize(22f);
+        LinearLayout.LayoutParams ddLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ddLp.topMargin = 4 * dp;
+        clockTextCol.addView(txtHugeDayDate, ddLp);
+
+        hugeClockWidget.addView(clockTextCol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageView sparkleIcon = new ImageView(this);
+        sparkleIcon.setImageResource(R.drawable.ic_sparkle);
+        hugeClockWidget.addView(sparkleIcon, new LinearLayout.LayoutParams(30 * dp, 30 * dp));
 
         setContentView(root);
     }
@@ -211,16 +299,16 @@ public final class LauncherActivity extends Activity {
             tile.setOrientation(LinearLayout.VERTICAL);
             tile.setGravity(Gravity.CENTER);
             tile.setBackgroundResource(R.drawable.bg_box_tile);
-            tile.setPadding(12 * dp, 14 * dp, 12 * dp, 14 * dp);
+            tile.setPadding(12 * dp, 12 * dp, 12 * dp, 12 * dp);
             tile.setClickable(true);
             tile.setFocusable(true);
 
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 112 * dp, 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 122 * dp, 1f);
             lp.setMargins(8 * dp, 0, 8 * dp, 0);
             tile.setLayoutParams(lp);
 
             ImageView iv = new ImageView(this);
-            int iconPx = 42 * dp;
+            int iconPx = 56 * dp;
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
 
             TextView tv = new TextView(this);
@@ -425,18 +513,42 @@ public final class LauncherActivity extends Activity {
         }
     }
 
-    private void updateClockAndDailyQuote() {
+    private void updateClockQuoteAndFooter() {
         long now = System.currentTimeMillis();
-        if (txtClock != null) {
-            SimpleDateFormat sdf = new SimpleDateFormat("EEE, dd MMM  |  hh:mm a 'IST'", Locale.US);
-            sdf.setTimeZone(IST);
-            txtClock.setText(sdf.format(new Date(now)));
+        Date nowDate = new Date(now);
+        Calendar cal = Calendar.getInstance(IST);
+        cal.setTimeInMillis(now);
+
+        if (txtTopClock != null) {
+            SimpleDateFormat topFmt = new SimpleDateFormat("EEE, dd MMM  |  hh:mm a 'IST'", Locale.US);
+            topFmt.setTimeZone(IST);
+            txtTopClock.setText(topFmt.format(nowDate));
         }
         if (txtQuote != null) {
-            Calendar cal = Calendar.getInstance(IST);
-            cal.setTimeInMillis(now);
             int dayOfYear = Math.max(0, cal.get(Calendar.DAY_OF_YEAR) - 1);
             txtQuote.setText(DAILY_LEARNING_QUOTES[dayOfYear % DAILY_LEARNING_QUOTES.length]);
+        }
+
+        long firstLaunchMs = LauncherPrefs.getOrInitFirstLaunchMs(this, now);
+        boolean withinFirstWeek = (now - firstLaunchMs) <= FIRST_WEEK_MS;
+
+        if (taglineBlock != null) {
+            taglineBlock.setVisibility(withinFirstWeek ? View.VISIBLE : View.GONE);
+        }
+        if (hugeClockWidget != null) {
+            hugeClockWidget.setVisibility(withinFirstWeek ? View.GONE : View.VISIBLE);
+            if (!withinFirstWeek) {
+                SimpleDateFormat timeFmt = new SimpleDateFormat("hh:mm", Locale.US);
+                timeFmt.setTimeZone(IST);
+                SimpleDateFormat ampmFmt = new SimpleDateFormat("a 'IST'", Locale.US);
+                ampmFmt.setTimeZone(IST);
+                SimpleDateFormat dayDateFmt = new SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.US);
+                dayDateFmt.setTimeZone(IST);
+
+                if (txtHugeTime != null) txtHugeTime.setText(timeFmt.format(nowDate));
+                if (txtHugeAmPm != null) txtHugeAmPm.setText(ampmFmt.format(nowDate));
+                if (txtHugeDayDate != null) txtHugeDayDate.setText(dayDateFmt.format(nowDate));
+            }
         }
     }
 
