@@ -49,13 +49,13 @@ public final class LauncherActivity extends Activity {
     private static final long FIRST_WEEK_MS = 7L * 24L * 3600_000L;
 
     private static final String[] DAILY_LEARNING_QUOTES = {
-            ""You don't have to be great to start, but you have to start to be great." — Zig Ziglar",
-            ""Tell me and I forget, teach me and I may remember, involve me and I learn." — Benjamin Franklin",
-            ""Education is not the filling of a pail, but the lighting of a fire." — William Butler Yeats",
-            ""The beautiful thing about learning is that no one can take it away from you." — B.B. King",
-            ""Live as if you were to die tomorrow. Learn as if you were to live forever." — Mahatma Gandhi",
-            ""An investment in knowledge pays the best interest." — Benjamin Franklin",
-            ""Small daily improvements over time lead to stunning results." — Robin Sharma"
+            "\"You don't have to be great to start, but you have to start to be great.\" — Zig Ziglar",
+            "\"Tell me and I forget, teach me and I may remember, involve me and I learn.\" — Benjamin Franklin",
+            "\"Education is not the filling of a pail, but the lighting of a fire.\" — William Butler Yeats",
+            "\"The beautiful thing about learning is that no one can take it away from you.\" — B.B. King",
+            "\"Live as if you were to die tomorrow. Learn as if you were to live forever.\" — Mahatma Gandhi",
+            "\"An investment in knowledge pays the best interest.\" — Benjamin Franklin",
+            "\"Small daily improvements over time lead to stunning results.\" — Robin Sharma"
     };
 
     private LinearLayout tilesContainer;
